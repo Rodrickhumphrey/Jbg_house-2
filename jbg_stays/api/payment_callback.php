@@ -20,6 +20,19 @@ require_once 'payment_processor.php';
 
 header('Content-Type: application/json');
 
+// Enhanced logging
+function logCallback($data, $stage) {
+    $log_dir = __DIR__ . '/../logs';
+    if (!is_dir($log_dir)) mkdir($log_dir, 0755, true);
+    
+    $timestamp = date('Y-m-d H:i:s');
+    $log_entry = "[$timestamp] [CALLBACK] Stage: $stage\n";
+    $log_entry .= "Data: " . json_encode($data) . "\n";
+    $log_entry .= "GET: " . json_encode($_GET) . "\n";
+    $log_entry .= "---\n";
+    error_log($log_entry, 3, $log_dir . '/payment_callback.log');
+}
+
 /**
  * Log payment callback for audit trail
  */
@@ -65,14 +78,19 @@ function notifyAdminOfPayment($booking_id, $status, $booking_data) {
 }
 
 try {
+    logCallback($_GET, 'REQUEST_RECEIVED');
+    
     // Get callback parameters
     $booking_id = filter_input(INPUT_GET, 'booking_id', FILTER_VALIDATE_INT);
     $transaction_id = filter_input(INPUT_GET, 'pesapal_transaction_tracking_id', FILTER_SANITIZE_STRING);
     $merchant_ref = filter_input(INPUT_GET, 'pesapal_merchant_reference', FILTER_SANITIZE_STRING);
     $status = filter_input(INPUT_GET, 'pesapal_transaction_status', FILTER_SANITIZE_STRING);
     
+    logCallback(['booking_id' => $booking_id, 'status' => $status], 'PARAMS_EXTRACTED');
+    
     // Validate callback parameters
     if (!$booking_id || !$transaction_id || !$merchant_ref) {
+        logCallback(['error' => 'Missing params', 'booking_id' => $booking_id, 'transaction_id' => $transaction_id, 'merchant_ref' => $merchant_ref], 'VALIDATION_FAILED');
         throw new Exception('Missing required callback parameters');
     }
     

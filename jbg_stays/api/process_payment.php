@@ -6,6 +6,20 @@ require_once '../config/db_connect.php';
 require_once '../config/pesapal_config.php';
 require_once '../config/email_config.php';
 
+// Enhanced logging function
+function logPaymentRequest($booking_data, $stage) {
+    $log_dir = __DIR__ . '/../logs';
+    if (!is_dir($log_dir)) mkdir($log_dir, 0755, true);
+    
+    $log_file = $log_dir . '/payment_requests.log';
+    $timestamp = date('Y-m-d H:i:s');
+    $log_entry = "[$timestamp] Stage: $stage\n";
+    $log_entry .= "Data: " . json_encode($booking_data) . "\n";
+    $log_entry .= "IP: " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown') . "\n";
+    $log_entry .= "---\n";
+    error_log($log_entry, 3, $log_file);
+}
+
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
     // 1. Sanitize and Validate Input
     $guest_name = filter_input(INPUT_POST, 'guest_name', FILTER_SANITIZE_STRING);
@@ -49,12 +63,24 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $nights = 1;
 
     $total_amount = $price_per_night * $nights;
+    
+    logPaymentRequest([
+        'guest_name' => $guest_name,
+        'guest_email' => $guest_email,
+        'room_type' => $room_type,
+        'facility' => $facility,
+        'nights' => $nights,
+        'total_amount' => $total_amount,
+        'payment_method' => $payment_method
+    ], 'POST_RECEIVED');
 
     // 2. Insert Booking into Database
     try {
         $stmt = $pdo->prepare("INSERT INTO bookings (booking_ref, guest_name, guest_email, guest_phone, facility, check_in, check_out, room_type, total_amount, payment_status, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)");
         $stmt->execute([$booking_ref, $guest_name, $guest_email, $guest_phone, $facility, $check_in, $check_out, $room_type, $total_amount, $payment_method]);
         $booking_id = $pdo->lastInsertId();
+        
+        logPaymentRequest(['booking_id' => $booking_id, 'booking_ref' => $booking_ref], 'BOOKING_CREATED');
 
         // Note: Email confirmation will be sent by admin after approval
         // 3. Initiate payment based on selected method
@@ -63,6 +89,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             $stmt_pay = $pdo->prepare("INSERT INTO payments (booking_id, amount, status, response_data) VALUES (?, ?, 'pending', ?)");
             $stmt_pay->execute([$booking_id, $total_amount, 'Bank transfer selected']);
 
+            logPaymentRequest(['booking_id' => $booking_id, 'method' => 'bank'], 'PAYMENT_METHOD_SELECTED');
+            
             header("Location: ../booking_received.php?booking_id=" . $booking_id . "&ref=" . $booking_ref);
             exit();
         }
@@ -72,11 +100,14 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $stmt_pay = $pdo->prepare("INSERT INTO payments (booking_id, amount, status, response_data) VALUES (?, ?, 'pending', ?)");
         $stmt_pay->execute([$booking_id, $total_amount, 'Mobile number: ' . ($mobile_number ?? 'N/A')]);
         
+        logPaymentRequest(['booking_id' => $booking_id, 'method' => 'mobile', 'mobile' => $mobile_number], 'PAYMENT_METHOD_SELECTED');
+        
         // Redirect to booking received page - admin will handle payment after approval
         header("Location: ../booking_received.php?booking_id=" . $booking_id . "&ref=" . $booking_ref);
         exit();
 
     } catch (PDOException $e) {
+        logPaymentRequest(['error' => $e->getMessage()], 'DATABASE_ERROR');
         die("Error processing booking: " . $e->getMessage());
     }
 } else {

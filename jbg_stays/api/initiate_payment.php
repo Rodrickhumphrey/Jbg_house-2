@@ -12,6 +12,18 @@ require_once '../config/pesapal_config.php';
 require_once '../config/payment_config.php';
 require_once 'payment_processor.php';
 
+// Enhanced logging
+function logInitiation($data, $stage) {
+    $log_dir = __DIR__ . '/../logs';
+    if (!is_dir($log_dir)) mkdir($log_dir, 0755, true);
+    
+    $timestamp = date('Y-m-d H:i:s');
+    $log_entry = "[$timestamp] [INITIATE] Stage: $stage\n";
+    $log_entry .= "Data: " . json_encode($data) . "\n";
+    $log_entry .= "---\n";
+    error_log($log_entry, 3, $log_dir . '/payment_initiate.log');
+}
+
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -19,6 +31,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     echo json_encode(['success' => false, 'message' => 'Invalid request method']);
     exit();
 }
+
+logInitiation($_POST, 'REQUEST_RECEIVED');
 
 // Get booking ID from POST
 $booking_id = filter_input(INPUT_POST, 'booking_id', FILTER_VALIDATE_INT);
@@ -30,6 +44,8 @@ if (!$booking_id) {
 }
 
 try {
+    logInitiation(['booking_id' => $booking_id], 'VALIDATION_PASSED');
+    
     // Initialize payment processor
     $processor = new PaymentProcessor(
         $pdo,
@@ -40,6 +56,7 @@ try {
     
     // Initiate payment
     $result = $processor->initiatePayment($booking_id);
+    logInitiation($result, 'PROCESSOR_RESPONSE');
     
     // Log the initiation
     logPaymentTransaction($booking_id, 'initiate', $result);
